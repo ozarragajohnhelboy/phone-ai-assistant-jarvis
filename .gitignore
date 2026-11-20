@@ -1,0 +1,27 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+build/
+
+# Local Cursor rules — keep on this machine only
+.cursor/rules/
+.DS_Store
+/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Secrets - never commit API keys
+secrets.properties
+.env
+
+# Large binary assets (see README for how to fetch)
+.cache/
+app/libs/*.aar
+app/src/main/assets/kws/*.onnx
+app/src/main/jniLibs/

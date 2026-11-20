@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="notif_channel_name">Voice listening</string>
+    <string name="notif_title">Jarvis is listening</string>
+    <string name="notif_text">Waiting for a trigger</string>
+    <string name="notif_stop">Stop</string>
+    <string name="spoken_ack">Yes?</string>
+</resources>
