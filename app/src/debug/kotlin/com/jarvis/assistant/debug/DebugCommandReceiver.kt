@@ -3,6 +3,7 @@ package com.jarvis.assistant.debug
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.jarvis.assistant.agent.TurnResult
 import com.jarvis.assistant.agent.TurnRunner
 import com.jarvis.assistant.core.AssistantState
 import com.jarvis.assistant.core.JarvisStatus
@@ -32,7 +33,9 @@ class DebugCommandReceiver : BroadcastReceiver() {
         val pending = goAsync()
         scope.launch {
             try {
-                turns.handleTranscript(text)
+                if (turns.handleTranscript(text) is TurnResult.StopListening) {
+                    ListeningService.stop(context)
+                }
             } finally {
                 val live = status.snapshot.value.state
                 if (live == AssistantState.EXECUTING ||

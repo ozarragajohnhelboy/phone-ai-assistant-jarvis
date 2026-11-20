@@ -64,6 +64,13 @@ class TtsSpeaker @Inject constructor(
         }
     }
 
+    fun stop() {
+        pending.clear()
+        mainHandler.post { runCatching { tts.stop() } }
+        waiters.keys.toList().forEach { complete(it) }
+        abandonFocus()
+    }
+
     fun speak(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -86,7 +93,10 @@ class TtsSpeaker @Inject constructor(
                     suspendCancellableCoroutine { cont ->
                         val id = nextId()
                         waiters[id] = cont
-                        cont.invokeOnCancellation { waiters.remove(id) }
+                        cont.invokeOnCancellation {
+                            waiters.remove(id)
+                            mainHandler.post { runCatching { tts.stop() } }
+                        }
                         mainHandler.post {
                             val queued = tts.speak(trimmed, TextToSpeech.QUEUE_FLUSH, null, id)
                             if (queued != TextToSpeech.SUCCESS) complete(id)

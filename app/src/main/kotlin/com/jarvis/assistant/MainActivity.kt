@@ -1,6 +1,8 @@
 package com.jarvis.assistant
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +25,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var tts: TtsSpeaker
     @Inject lateinit var secrets: SecretStore
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -33,6 +37,7 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(
                     snapshot,
                     onLog = status::log,
+                    onArm = ::armListener,
                     onStop = ::stopListening,
                 )
             }
@@ -50,11 +55,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun armListener() {
+        ListeningService.start(this)
+        // Start the microphone FGS while this screen is still visible, then
+        // send the task back so Jarvis does not sit in the foreground.
+        mainHandler.postDelayed({ moveTaskToBack(true) }, SEND_BACK_MS)
+    }
+
     private fun stopListening() {
         ListeningService.stop(this)
         if (status.snapshot.value.state != AssistantState.ERROR) {
             status.setState(AssistantState.STOPPED)
             status.log("Stopped")
         }
+    }
+
+    private companion object {
+        const val SEND_BACK_MS = 400L
     }
 }

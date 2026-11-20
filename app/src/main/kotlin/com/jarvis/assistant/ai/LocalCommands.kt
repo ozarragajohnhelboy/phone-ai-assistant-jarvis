@@ -35,8 +35,12 @@ class LocalCommands(
         return t
     }
 
-    private fun isStop(t: String): Boolean =
-        t in STOP_EXACT || STOP_PREFIX.any { t.startsWith(it) }
+    private fun isStop(t: String): Boolean {
+        if (t in STOP_EXACT || STOP_PREFIX.any { t.startsWith(it) }) return true
+        val words = t.split(' ').filter { it.isNotBlank() }
+        if (words.size <= SLEEP_MAX_WORDS && words.any { it == "sleep" }) return true
+        return words.size <= SLEEP_MAX_WORDS + 1 && STOP_PHRASES.any { it in t }
+    }
 
     private fun isCancel(t: String): Boolean =
         t in CANCEL_EXACT || CANCEL_PREFIX.any { t.startsWith(it) }
@@ -100,6 +104,8 @@ class LocalCommands(
             "stop na",
         )
         val STOP_PREFIX = listOf("stop listening", "go to sleep")
+        val STOP_PHRASES = listOf("stop listening", "go quiet", "tulog ka", "matulog ka", "tumigil ka")
+        const val SLEEP_MAX_WORDS = 5
         val CANCEL_EXACT = setOf(
             "cancel",
             "never mind",

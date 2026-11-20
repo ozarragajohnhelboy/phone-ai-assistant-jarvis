@@ -10,13 +10,13 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.jarvis.assistant.BuildConfig
 import com.jarvis.assistant.R
 import com.jarvis.assistant.agent.TurnResult
 import com.jarvis.assistant.agent.TurnRunner
 import com.jarvis.assistant.audio.CommandBuffer
 import com.jarvis.assistant.audio.NoiseFloor
 import com.jarvis.assistant.audio.PcmRecorder
+import com.jarvis.assistant.audio.SpeechBurstDetector
 import com.jarvis.assistant.audio.WakeGain
 import com.jarvis.assistant.core.AssistantState
 import com.jarvis.assistant.core.JarvisStatus
@@ -34,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -51,7 +52,7 @@ class ListeningService : Service() {
     @Inject lateinit var tts: TtsSpeaker
     @Inject lateinit var turns: TurnRunner
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var listenJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var commandBuffer: CommandBuffer? = null
@@ -108,10 +109,25 @@ class ListeningService : Service() {
             return
         }
 
+        commandBuffer = null
+        sessionBusy = false
+        ignoreWakeUntil = 0L
         acquireWakeLock()
         status.setState(AssistantState.LISTENING)
         status.log("Service started")
-        listenJob = scope.launch { listenLoop() }
+        val previous = listenJob
+        ensureScope()
+        listenJob = scope.launch {
+            previous?.join()
+            delay(MIC_RELEASE_MS)
+            listenLoop()
+        }
+    }
+
+    private fun ensureScope() {
+        if (!scope.isActive) {
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        }
     }
 
     private suspend fun listenLoop() {
@@ -121,7 +137,14 @@ class ListeningService : Service() {
 
         val chunkSamples = SAMPLE_RATE / 10 // 100 ms
         val mic = PcmRecorder(SAMPLE_RATE, chunkSamples) { status.log(it) }
-        if (!mic.open()) {
+        var opened = false
+        var attempt = 0
+        while (!opened && attempt < 8) {
+            opened = mic.open()
+            if (!opened) delay(150)
+            attempt++
+        }
+        if (!opened) {
             status.log("AudioRecord failed to initialise")
             status.setState(AssistantState.ERROR)
             engine.close()
@@ -132,6 +155,7 @@ class ListeningService : Service() {
         val pcm = ShortArray(chunkSamples)
         val floats = FloatArray(chunkSamples)
         val wakeGain = WakeGain()
+        val bursts = SpeechBurstDetector()
         var heartbeatAt = System.currentTimeMillis()
         var heartbeatPeak = 0f
         var silentChunks = 0
@@ -208,15 +232,19 @@ class ListeningService : Service() {
                     activeCommand != null -> activeCommand.accept(chunk, rms)
                     now >= ignoreWakeUntil -> {
                         val keyword = try {
-                            val appliedGain = wakeGain.apply(chunk, chunk.size, rms, noiseFloor)
-                            if (BuildConfig.DEBUG && rms > 0.02f) {
-                                android.util.Log.i("JarvisAudio", "rms=${"%.3f".format(rms)} gain=${"%.1f".format(appliedGain)}")
-                            }
+                            wakeGain.apply(chunk, chunk.size, rms, noiseFloor)
                             engine.accept(chunk, SAMPLE_RATE)
                         } catch (e: Throwable) {
                             status.log("Wake engine error: ${e.javaClass.simpleName}")
                             engine.reset()
                             null
+                        }
+                        if (keyword == null) {
+                            bursts.accept(rms, noiseFloor)?.let { peak ->
+                                status.log("Voice heard, no wake word (peak ${"%.3f".format(peak)})")
+                            }
+                        } else {
+                            bursts.reset()
                         }
                         if (keyword != null) {
                             ignoreWakeUntil = now + COOLDOWN_MS
@@ -314,6 +342,9 @@ class ListeningService : Service() {
     }
 
     private fun stopListening() {
+        commandBuffer = null
+        sessionBusy = false
+        tts.stop()
         listenJob?.cancel()
         releaseWakeLock()
         status.setInputLevel(0f)
@@ -323,12 +354,15 @@ class ListeningService : Service() {
 
     override fun onDestroy() {
         active = false
+        tts.stop()
+        listenJob?.cancel()
+        listenJob = null
         releaseWakeLock()
+        scope.cancel()
         if (status.snapshot.value.state != AssistantState.ERROR) {
             status.setState(AssistantState.STOPPED)
             status.log("Service stopped")
         }
-        scope.cancel()
         super.onDestroy()
     }
 
@@ -353,6 +387,7 @@ class ListeningService : Service() {
         private const val COOLDOWN_MS = 800L
         private const val ACK_TAIL_MS = 120L
         private const val MIC_SETTLE_MS = 350L
+        private const val MIC_RELEASE_MS = 250L
         private const val COMMAND_TIMEOUT_MS = 16_000L
         private const val FOLLOWUP_TIMEOUT_MS = 16_000L
         private const val TURN_TIMEOUT_MS = 60_000L

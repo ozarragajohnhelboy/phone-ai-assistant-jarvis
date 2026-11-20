@@ -8,6 +8,8 @@ import com.jarvis.assistant.access.AccessibilityHub
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface LaunchOutcome {
     data class Opened(val label: String) : LaunchOutcome
@@ -20,7 +22,7 @@ class AppLauncher @Inject constructor(
     @ApplicationContext private val context: Context,
     private val hub: AccessibilityHub,
 ) {
-    fun launch(query: String): LaunchOutcome {
+    suspend fun launch(query: String): LaunchOutcome {
         val q = AppNameMatcher.normalize(query)
         if (q.isEmpty()) return LaunchOutcome.NotFound
         specialIntent(q)?.let { intent ->
@@ -31,14 +33,19 @@ class AppLauncher @Inject constructor(
     }
 
     /**
-     * Starting an activity from a background foreground-service is restricted.
-     * The bound accessibility service is allowed to, so it is preferred when connected.
+     * Starting an activity from the listening service is blocked while Jarvis
+     * is in the background. The accessibility service is allowed to, and the
+     * start must run on the main thread or Samsung leaves the app in Recents.
      */
-    private fun start(intent: Intent, label: String): LaunchOutcome {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val starter: Context = hub.service ?: context
+    private suspend fun start(intent: Intent, label: String): LaunchOutcome {
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        )
+        val starter = hub.service ?: return LaunchOutcome.Blocked
         return try {
-            starter.startActivity(intent)
+            withContext(Dispatchers.Main) { starter.startActivity(intent) }
             LaunchOutcome.Opened(label)
         } catch (_: SecurityException) {
             LaunchOutcome.Blocked

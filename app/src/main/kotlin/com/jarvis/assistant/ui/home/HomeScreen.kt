@@ -37,13 +37,13 @@ import com.jarvis.assistant.core.StatusSnapshot
 import com.jarvis.assistant.access.AccessibilitySettings
 import com.jarvis.assistant.platform.BatteryExemption
 import com.jarvis.assistant.platform.MicPermissions
-import com.jarvis.assistant.service.ListeningService
 import com.jarvis.assistant.ui.theme.JarvisColors
 
 @Composable
 fun HomeScreen(
     snapshot: StatusSnapshot,
     onLog: (String) -> Unit = {},
+    onArm: () -> Unit = {},
     onStop: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -52,18 +52,12 @@ fun HomeScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
-        if (results[Manifest.permission.RECORD_AUDIO] == true) {
-            ListeningService.start(context)
-        }
+        if (results[Manifest.permission.RECORD_AUDIO] == true) onArm()
     }
 
     fun startListening() {
         val needed = MicPermissions.missing(context)
-        if (needed.isEmpty()) {
-            ListeningService.start(context)
-        } else {
-            permissionLauncher.launch(needed)
-        }
+        if (needed.isEmpty()) onArm() else permissionLauncher.launch(needed)
     }
 
     Column(
@@ -213,5 +207,7 @@ private fun hintFor(snapshot: StatusSnapshot): String = when {
     !snapshot.hasAccessibility -> "Tap ACCESS and enable Jarvis, then say open Chrome."
     snapshot.engineName.contains("Energy", ignoreCase = true) ->
         "Debug trigger: clap, then speak your command."
-    else -> "Say Hey Jarvis, then ask or say open Chrome. Stays in the background."
+    snapshot.state == AssistantState.STOPPED ->
+        "Tap ARM LISTENER to start. Jarvis then goes to the background."
+    else -> "Say Hey Jarvis, then ask or say open Chrome."
 }
