@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".debug.DebugCommandReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.jarvis.assistant.DEBUG_COMMAND" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".debug.DebugPlayReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.jarvis.assistant.DEBUG_PLAY" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

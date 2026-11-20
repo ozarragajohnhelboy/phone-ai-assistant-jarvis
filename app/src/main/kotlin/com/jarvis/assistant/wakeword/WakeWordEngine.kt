@@ -14,6 +14,9 @@ interface WakeWordEngine : AutoCloseable {
      * Returns the detected keyword, or null when nothing triggered.
      */
     fun accept(samples: FloatArray, sampleRate: Int): String?
+
+    /** Drop in-flight audio so TTS bleed cannot poison the next listen. */
+    fun reset() {}
 }
 
 object WakeWordEngineFactory {

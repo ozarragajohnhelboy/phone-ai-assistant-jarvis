@@ -1,11 +1,13 @@
 package com.jarvis.assistant.audio
 
+import kotlin.math.min
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Collects PCM after the acknowledgement finishes speaking. */
-class CommandBuffer {
+class CommandBuffer(noiseFloor: Float = 0f) {
     private val chunks = ArrayList<FloatArray>()
-    private val tracker = SilenceTracker()
+    private val tracker = SilenceTracker(noiseFloor)
     private val finished = CompletableDeferred<FloatArray>()
     @Volatile var armed = false
         private set
@@ -14,6 +16,7 @@ class CommandBuffer {
         armed = true
     }
 
+    @Synchronized
     fun accept(samples: FloatArray, rms: Float) {
         if (!armed || finished.isCompleted) return
         chunks += samples.copyOf()
@@ -22,18 +25,36 @@ class CommandBuffer {
         }
     }
 
-    suspend fun awaitAudio(): FloatArray = finished.await()
+    suspend fun awaitAudio(timeoutMs: Long): FloatArray {
+        val got = withTimeoutOrNull(timeoutMs) { finished.await() }
+        if (got != null) return got
+        synchronized(this) {
+            if (!finished.isCompleted) finished.complete(flatten())
+        }
+        return finished.await()
+    }
 
+    @Synchronized
     fun heardSpeech(): Boolean = tracker.heardSpeech()
 
+    /** Drops the trailing silence so less audio is uploaded and transcribed. */
     private fun flatten(): FloatArray {
-        val total = chunks.sumOf { it.size }
-        val out = FloatArray(total)
+        val keep = if (tracker.heardSpeech()) {
+            min(chunks.size, tracker.lastActiveChunk() + TAIL_CHUNKS)
+        } else {
+            chunks.size
+        }
+        val used = chunks.subList(0, keep)
+        val out = FloatArray(used.sumOf { it.size })
         var i = 0
-        for (c in chunks) {
+        for (c in used) {
             c.copyInto(out, i)
             i += c.size
         }
         return out
+    }
+
+    private companion object {
+        const val TAIL_CHUNKS = 3
     }
 }

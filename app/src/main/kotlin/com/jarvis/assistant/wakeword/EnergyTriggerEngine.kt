@@ -28,5 +28,9 @@ class EnergyTriggerEngine(
         return null
     }
 
+    override fun reset() {
+        loudChunks = 0
+    }
+
     override fun close() = Unit
 }

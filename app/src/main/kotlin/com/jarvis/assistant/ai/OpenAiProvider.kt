@@ -5,6 +5,7 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -59,7 +60,7 @@ class OpenAiProvider @Inject constructor(
         val payload = JSONObject()
             .put("model", CHAT_MODEL)
             .put("temperature", 0.5)
-            .put("max_tokens", 220)
+            .put("max_tokens", 140)
             .put("messages", messages)
         val json = execute(
             url = "$BASE/chat/completions",
@@ -74,27 +75,39 @@ class OpenAiProvider @Inject constructor(
             .ifBlank { "I have nothing to add." }
     }
 
+    override suspend fun warmUp() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                http.newCall(Request.Builder().url("$BASE/models").head().build()).execute().close()
+            }
+        }
+    }
+
     private fun requireKey(): String =
         secrets.openAiKey() ?: throw AiException.MissingKey
 
     private suspend fun execute(url: String, key: String, body: okhttp3.RequestBody): JSONObject =
         withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $key")
-            .post(body)
-            .build()
-        val response = try {
-            http.newCall(request).execute()
-        } catch (_: IOException) {
-            throw AiException.Network
-        }
-            response.use { res ->
-                val raw = res.body?.string().orEmpty()
-                if (res.code == 401 || res.code == 403) throw AiException.RejectedKey
-                if (!res.isSuccessful) throw AiException.Http(res.code)
-                JSONObject(raw)
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $key")
+                .post(body)
+                .build()
+            repeat(2) { attempt ->
+                val response = try {
+                    http.newCall(request).execute()
+                } catch (_: IOException) {
+                    if (attempt == 0) delay(500)
+                    return@repeat
+                }
+                response.use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    if (res.code == 401 || res.code == 403) throw AiException.RejectedKey
+                    if (!res.isSuccessful) throw AiException.Http(res.code)
+                    return@withContext JSONObject(raw)
+                }
             }
+            throw AiException.Network
         }
 
     private companion object {
@@ -108,7 +121,7 @@ class OpenAiProvider @Inject constructor(
                 "Reply in the same language the user used (English, Filipino, or mixed). " +
                 "The reply will be spoken aloud: no markdown, no bullet asterisks, no emoji. " +
                 "Keep answers under forty words unless asked for detail. " +
-                "You cannot unlock the phone or control apps yet."
+                "You can open installed apps by name. You cannot unlock a PIN, pattern, or password."
     }
 }
 

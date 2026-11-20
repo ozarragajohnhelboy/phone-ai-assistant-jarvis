@@ -45,6 +45,7 @@ class SherpaKwsEngine(context: Context) : WakeWordEngine {
     }
 
     override fun accept(samples: FloatArray, sampleRate: Int): String? {
+        if (stream.ptr == 0L) return null
         stream.acceptWaveform(samples, sampleRate)
         while (spotter.isReady(stream)) {
             spotter.decode(stream)
@@ -55,6 +56,13 @@ class SherpaKwsEngine(context: Context) : WakeWordEngine {
             return keyword
         }
         return null
+    }
+
+    override fun reset() {
+        runCatching {
+            stream.release()
+            stream = spotter.createStream()
+        }
     }
 
     override fun close() {

@@ -6,4 +6,5 @@
     <string name="notif_text">Waiting for a trigger</string>
     <string name="notif_stop">Stop</string>
     <string name="spoken_ack">Yes?</string>
+    <string name="accessibility_description">Allows Jarvis to swipe an unlocked lock screen, open apps, and later tap on-screen controls. Jarvis will never enter your PIN or password.</string>
 </resources>

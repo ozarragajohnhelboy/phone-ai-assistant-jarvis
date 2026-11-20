@@ -1,14 +1,14 @@
 package com.jarvis.assistant
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jarvis.assistant.core.AssistantState
 import com.jarvis.assistant.core.JarvisStatus
-import com.jarvis.assistant.platform.WakePresentation
+import com.jarvis.assistant.service.ListeningService
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.vault.SecretStore
@@ -25,27 +25,36 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
         enableEdgeToEdge()
         status.setHasApiKey(secrets.hasOpenAiKey())
-        handleWakeIntent(intent)
         setContent {
             JarvisTheme {
                 val snapshot by status.snapshot.collectAsStateWithLifecycle()
-                HomeScreen(snapshot)
+                HomeScreen(
+                    snapshot,
+                    onLog = status::log,
+                    onStop = ::stopListening,
+                )
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleWakeIntent(intent)
+    override fun onResume() {
+        super.onResume()
+        status.setHasApiKey(secrets.hasOpenAiKey())
+        if (!ListeningService.active) {
+            val state = status.snapshot.value.state
+            if (state != AssistantState.STOPPED && state != AssistantState.ERROR) {
+                status.setState(AssistantState.STOPPED)
+            }
+        }
     }
 
-    private fun handleWakeIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(WakePresentation.EXTRA_FROM_WAKE, false) != true) return
-        WakePresentation.dismissKeyguardIfLocked(this)
+    private fun stopListening() {
+        ListeningService.stop(this)
+        if (status.snapshot.value.state != AssistantState.ERROR) {
+            status.setState(AssistantState.STOPPED)
+            status.log("Stopped")
+        }
     }
 }

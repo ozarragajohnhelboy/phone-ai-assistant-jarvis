@@ -1,5 +1,6 @@
 package com.jarvis.assistant.agent
 
+import android.os.SystemClock
 import com.jarvis.assistant.ai.AiException
 import com.jarvis.assistant.ai.AiProvider
 import com.jarvis.assistant.ai.ConversationMemory
@@ -23,6 +24,7 @@ class TurnRunner @Inject constructor(
     private val memory: ConversationMemory,
     private val tts: TtsSpeaker,
     private val status: JarvisStatus,
+    private val devices: DeviceActor,
 ) {
     private val local = LocalCommands()
 
@@ -35,6 +37,7 @@ class TurnRunner @Inject constructor(
         status.setState(AssistantState.PROCESSING)
         status.log("Transcribing command")
         val wav = WavEncoder.fromMonoPcm(samples, sampleRate)
+        val transcribeStarted = SystemClock.elapsedRealtime()
         val transcript = try {
             ai.transcribe(wav)
         } catch (e: AiException) {
@@ -49,10 +52,19 @@ class TurnRunner @Inject constructor(
             tts.speakAndWait("I didn't catch that.")
             return TurnResult.ContinueListening
         }
+        status.log("Transcribed in ${SystemClock.elapsedRealtime() - transcribeStarted} ms")
+        return handleTranscript(transcript)
+    }
+
+    /** Opens the network connection while the user is still speaking. Sends no audio. */
+    suspend fun prewarm() = ai.warmUp()
+
+    /** Entry point once speech is already text; also used by the debug command hook. */
+    suspend fun handleTranscript(transcript: String): TurnResult {
         status.setLastHeard(transcript)
         status.log("Heard: $transcript")
 
-        when (local.interpret(transcript)) {
+        when (val action = local.interpret(transcript)) {
             LocalAction.Unheard -> {
                 tts.speakAndWait("I didn't catch that.")
                 return TurnResult.ContinueListening
@@ -61,9 +73,24 @@ class TurnRunner @Inject constructor(
                 tts.speakAndWait("Going quiet.")
                 return TurnResult.StopListening
             }
+            LocalAction.Cancel -> {
+                status.log("Cancelled")
+                tts.speakAndWait("Okay.")
+                return TurnResult.ContinueListening
+            }
+            is LocalAction.Speak -> {
+                status.log("Local reply")
+                status.setState(AssistantState.RESPONDING)
+                tts.speakAndWait(action.spoken)
+                return TurnResult.ContinueListening
+            }
             null -> Unit
+            else -> {
+                devices.run(action)?.let { return it }
+            }
         }
 
+        val replyStarted = SystemClock.elapsedRealtime()
         val answer = try {
             ai.reply(transcript, memory.history())
         } catch (e: AiException) {
@@ -76,16 +103,16 @@ class TurnRunner @Inject constructor(
         }
         memory.add(transcript, answer)
         status.setState(AssistantState.RESPONDING)
-        status.log("Reply ready")
+        status.log("Reply ready (${SystemClock.elapsedRealtime() - replyStarted} ms)")
         tts.speakAndWait(answer)
         return TurnResult.ContinueListening
     }
 
     private suspend fun speakError(error: AiException) {
         val spoken = when (error) {
-            AiException.MissingKey -> "Add your OpenAI key in settings first."
+            AiException.MissingKey -> "The OpenAI key is missing."
             AiException.Network -> "I couldn't reach the network."
-            AiException.RejectedKey -> "The API key was rejected. Update it in settings."
+            AiException.RejectedKey -> "The API key was rejected."
             is AiException.Http -> "The assistant service failed."
         }
         status.log("AI error: ${error.message}")

@@ -4,6 +4,9 @@ package com.jarvis.assistant.ai
 interface AiProvider {
     suspend fun transcribe(wav: ByteArray): String
     suspend fun reply(userText: String, history: List<ChatTurn>): String
+
+    /** Optional: open the connection early so the first real request is faster. */
+    suspend fun warmUp() {}
 }
 
 data class ChatTurn(val user: String, val assistant: String)

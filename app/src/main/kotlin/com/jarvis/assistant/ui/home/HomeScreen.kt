@@ -34,13 +34,18 @@ import androidx.compose.ui.unit.dp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.core.AssistantState
 import com.jarvis.assistant.core.StatusSnapshot
+import com.jarvis.assistant.access.AccessibilitySettings
 import com.jarvis.assistant.platform.BatteryExemption
 import com.jarvis.assistant.platform.MicPermissions
 import com.jarvis.assistant.service.ListeningService
 import com.jarvis.assistant.ui.theme.JarvisColors
 
 @Composable
-fun HomeScreen(snapshot: StatusSnapshot) {
+fun HomeScreen(
+    snapshot: StatusSnapshot,
+    onLog: (String) -> Unit = {},
+    onStop: () -> Unit = {},
+) {
     val context = LocalContext.current
     val running = snapshot.state != AssistantState.STOPPED && snapshot.state != AssistantState.ERROR
 
@@ -69,7 +74,6 @@ fun HomeScreen(snapshot: StatusSnapshot) {
             .padding(horizontal = 20.dp, vertical = 24.dp),
     ) {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("PHASE 2  ·  VOICE ASSISTANT", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(28.dp))
 
         StatusBlock(snapshot)
@@ -88,7 +92,7 @@ fun HomeScreen(snapshot: StatusSnapshot) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (running) {
                 Button(
-                    onClick = { ListeningService.stop(context) },
+                    onClick = onStop,
                     shape = CutCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = JarvisColors.Tungsten,
@@ -124,7 +128,7 @@ fun HomeScreen(snapshot: StatusSnapshot) {
                 }
             }
             OutlinedButton(
-                onClick = { BatteryExemption.request(context) },
+                onClick = { onLog(BatteryExemption.request(context)) },
                 shape = RectangleShape,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisColors.Ivory),
             ) {
@@ -136,6 +140,23 @@ fun HomeScreen(snapshot: StatusSnapshot) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("BATTERY")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { onLog(AccessibilitySettings.open(context)) },
+                shape = RectangleShape,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisColors.Ivory),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_access),
+                    contentDescription = "Open Accessibility settings",
+                    modifier = Modifier.size(16.dp),
+                    tint = JarvisColors.Ivory,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("ACCESS")
             }
         }
 
@@ -153,6 +174,7 @@ private fun StatusBlock(snapshot: StatusSnapshot) {
         AssistantState.WAKE_WORD_DETECTED,
         AssistantState.RECORDING,
         AssistantState.PROCESSING,
+        AssistantState.EXECUTING,
         AssistantState.RESPONDING,
         -> JarvisColors.Tungsten
         AssistantState.ERROR -> JarvisColors.Alert
@@ -175,9 +197,9 @@ private fun StatusBlock(snapshot: StatusSnapshot) {
         Text("ENGINE  ${snapshot.engineName}", style = MaterialTheme.typography.labelSmall)
         Text("DETECTIONS  ${snapshot.detections}", style = MaterialTheme.typography.labelSmall)
         Text(
-            if (snapshot.hasApiKey) "OPENAI  READY" else "OPENAI  KEY MISSING",
+            if (snapshot.hasAccessibility) "ACCESS  ON" else "ACCESS  OFF",
             style = MaterialTheme.typography.labelSmall,
-            color = if (snapshot.hasApiKey) JarvisColors.Live else JarvisColors.Alert,
+            color = if (snapshot.hasAccessibility) JarvisColors.Live else JarvisColors.Mute,
         )
         if (snapshot.lastHeard.isNotBlank()) {
             Text("HEARD  ${snapshot.lastHeard}", style = MaterialTheme.typography.labelSmall)
@@ -188,7 +210,8 @@ private fun StatusBlock(snapshot: StatusSnapshot) {
 
 private fun hintFor(snapshot: StatusSnapshot): String = when {
     !snapshot.hasApiKey -> "Add OPENAI_API_KEY to secrets.properties, then rebuild."
+    !snapshot.hasAccessibility -> "Tap ACCESS and enable Jarvis, then say open Chrome."
     snapshot.engineName.contains("Energy", ignoreCase = true) ->
         "Debug trigger: clap, then speak your command."
-    else -> "Say Hey Jarvis, wait for Yes, then ask your question."
+    else -> "Say Hey Jarvis, then ask or say open Chrome. Stays in the background."
 }

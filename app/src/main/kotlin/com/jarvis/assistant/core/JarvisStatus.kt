@@ -1,5 +1,7 @@
 package com.jarvis.assistant.core
 
+import android.util.Log
+import com.jarvis.assistant.BuildConfig
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -11,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 enum class AssistantState {
-    STOPPED, LISTENING, WAKE_WORD_DETECTED, RECORDING, PROCESSING, RESPONDING, ERROR,
+    STOPPED, LISTENING, WAKE_WORD_DETECTED, RECORDING, PROCESSING, EXECUTING, RESPONDING, ERROR,
 }
 
 data class StatusSnapshot(
@@ -21,6 +23,7 @@ data class StatusSnapshot(
     val inputLevel: Float = 0f,
     val hasApiKey: Boolean = false,
     val lastHeard: String = "",
+    val hasAccessibility: Boolean = false,
     val events: List<String> = emptyList(),
 )
 
@@ -45,12 +48,16 @@ class JarvisStatus @Inject constructor() {
 
     fun setLastHeard(text: String) = _snapshot.update { it.copy(lastHeard = text) }
 
+    fun setAccessibility(enabled: Boolean) = _snapshot.update { it.copy(hasAccessibility = enabled) }
+
     fun log(message: String) {
+        if (BuildConfig.DEBUG) Log.i(TAG, message)
         val line = "${timeFormat.get()!!.format(Date())}  $message"
         _snapshot.update { it.copy(events = (listOf(line) + it.events).take(MAX_EVENTS)) }
     }
 
     private companion object {
         const val MAX_EVENTS = 200
+        const val TAG = "JarvisEvent"
     }
 }
