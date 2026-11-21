@@ -104,8 +104,8 @@ class PcmRecorder(
     private companion object {
         const val BAD_READS_BEFORE_RESTART = 3
         val SOURCES = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
         )
     }
 }

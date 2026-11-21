@@ -18,6 +18,8 @@ class LocalCommands(
         if (isUnlock(t)) return LocalAction.Unlock
         if (isHome(t)) return LocalAction.GoHome
         if (isBack(t)) return LocalAction.GoBack
+        DevicePhrases.parse(t)?.let { return it }
+        CommsPhrases.parse(t)?.let { return it }
         extractOpen(t)?.let { return LocalAction.OpenApp(it) }
         if (isTime(t)) return LocalAction.Speak(clock.spokenTime(filipino = looksFilipino(t)))
         if (isDate(t)) return LocalAction.Speak(clock.spokenDate(filipino = looksFilipino(t)))
@@ -160,16 +162,4 @@ class LocalCommands(
             "anong araw ngayon",
         )
     }
-}
-
-sealed interface LocalAction {
-    data object Unheard : LocalAction
-    data object StopListening : LocalAction
-    data object Cancel : LocalAction
-    data object Unlock : LocalAction
-    data object GoHome : LocalAction
-    data object GoBack : LocalAction
-    data object PinRefused : LocalAction
-    data class OpenApp(val name: String) : LocalAction
-    data class Speak(val spoken: String) : LocalAction
 }

@@ -121,7 +121,9 @@ class OpenAiProvider @Inject constructor(
                 "Reply in the same language the user used (English, Filipino, or mixed). " +
                 "The reply will be spoken aloud: no markdown, no bullet asterisks, no emoji. " +
                 "Keep answers under forty words unless asked for detail. " +
-                "You can open installed apps by name. You cannot unlock a PIN, pattern, or password."
+                "You can open installed apps by name. Device actions (volume, flashlight, Wi-Fi, " +
+                "Bluetooth, brightness, tap, messages, calls) are handled on-device, not by you. " +
+                "You cannot unlock a PIN, pattern, or password."
     }
 }
 

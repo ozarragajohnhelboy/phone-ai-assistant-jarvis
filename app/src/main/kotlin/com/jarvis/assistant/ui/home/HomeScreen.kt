@@ -1,6 +1,5 @@
 package com.jarvis.assistant.ui.home
 
-import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -36,6 +35,7 @@ import com.jarvis.assistant.core.AssistantState
 import com.jarvis.assistant.core.StatusSnapshot
 import com.jarvis.assistant.access.AccessibilitySettings
 import com.jarvis.assistant.platform.BatteryExemption
+import com.jarvis.assistant.platform.FeaturePermissions
 import com.jarvis.assistant.platform.MicPermissions
 import com.jarvis.assistant.ui.theme.JarvisColors
 
@@ -51,12 +51,14 @@ fun HomeScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        if (results[Manifest.permission.RECORD_AUDIO] == true) onArm()
+    ) {
+        if (MicPermissions.missing(context).isEmpty()) onArm()
     }
 
     fun startListening() {
-        val needed = MicPermissions.missing(context)
+        val needed = (MicPermissions.missing(context) + FeaturePermissions.missing(context))
+            .distinct()
+            .toTypedArray()
         if (needed.isEmpty()) onArm() else permissionLauncher.launch(needed)
     }
 
@@ -209,5 +211,5 @@ private fun hintFor(snapshot: StatusSnapshot): String = when {
         "Debug trigger: clap, then speak your command."
     snapshot.state == AssistantState.STOPPED ->
         "Tap ARM LISTENER to start. Jarvis then goes to the background."
-    else -> "Say Hey Jarvis, then ask or say open Chrome."
+    else -> "Say Hey Jarvis, then a command. Text and calls wait for a yes."
 }

@@ -4,12 +4,18 @@ import kotlin.math.min
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Collects PCM after the acknowledgement finishes speaking. */
-class CommandBuffer(noiseFloor: Float = 0f) {
+/**
+ * Collects PCM from the moment a wake word fires so a command in the same
+ * breath ("Hey Jarvis, open Chrome") is not dropped while waiting to prompt.
+ */
+class CommandBuffer(
+    noiseFloor: Float = 0f,
+    giveUpChunks: Int = 20,
+) {
     private val chunks = ArrayList<FloatArray>()
-    private val tracker = SilenceTracker(noiseFloor)
+    private val tracker = SilenceTracker(noiseFloor, giveUpChunks = giveUpChunks)
     private val finished = CompletableDeferred<FloatArray>()
-    @Volatile var armed = false
+    @Volatile var armed = true
         private set
 
     fun arm() {

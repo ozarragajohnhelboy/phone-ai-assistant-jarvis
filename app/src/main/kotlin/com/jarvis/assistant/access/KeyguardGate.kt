@@ -14,11 +14,12 @@ sealed interface KeyguardPrepare {
     data object SwipeFailed : KeyguardPrepare
 }
 
-/** Swipe-dismisses an insecure lock. Never types a PIN, pattern, or password. */
+/** Wakes an insecure lock. Never types a PIN, pattern, or password. */
 @Singleton
 class KeyguardGate @Inject constructor(
     @ApplicationContext private val context: Context,
     private val hub: AccessibilityHub,
+    private val waker: ScreenWaker,
 ) {
     fun isSecurelyLocked(): Boolean {
         val km = context.getSystemService(KeyguardManager::class.java) ?: return false
@@ -34,9 +35,15 @@ class KeyguardGate @Inject constructor(
         val km = context.getSystemService(KeyguardManager::class.java)
             ?: return KeyguardPrepare.Ready
         if (!km.isKeyguardLocked) return KeyguardPrepare.Ready
-        if (km.isKeyguardSecure) return KeyguardPrepare.NeedsUserUnlock
-        val access = hub.service ?: return KeyguardPrepare.NeedsAccessibility
-        val swiped = access.swipeUp()
+        if (hub.service == null) return KeyguardPrepare.NeedsAccessibility
+        if (km.isKeyguardSecure) {
+            waker.wakeAndDismissInsecure()
+            return KeyguardPrepare.NeedsUserUnlock
+        }
+        waker.wakeAndDismissInsecure()
+        delay(350)
+        if (!km.isKeyguardLocked) return KeyguardPrepare.Ready
+        val swiped = hub.service?.swipeUp() == true
         delay(450)
         return when {
             !km.isKeyguardLocked -> KeyguardPrepare.Ready

@@ -13,13 +13,17 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
  *
  * Model: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (int8).
  * Audio never leaves the device.
+ *
+ * Two streams share one model: one hears the raw mic, the other a gained copy
+ * so quiet speech still reaches the keyword threshold.
  */
 class SherpaKwsEngine(context: Context) : WakeWordEngine {
 
     override val name = "sherpa-onnx KWS"
 
     private val spotter: KeywordSpotter
-    private var stream: OnlineStream
+    private var rawStream: OnlineStream
+    private var boostedStream: OnlineStream
 
     init {
         val dir = "kws"
@@ -36,15 +40,38 @@ class SherpaKwsEngine(context: Context) : WakeWordEngine {
                 numThreads = 2,
             ),
             keywordsFile = "$dir/keywords.txt",
-            keywordsScore = 1.5f,
+            keywordsScore = 1.75f,
             keywordsThreshold = 0.25f,
         )
         spotter = KeywordSpotter(assetManager = context.assets, config = config)
-        stream = spotter.createStream()
-        check(stream.ptr != 0L) { "Failed to create keyword stream" }
+        rawStream = newStream()
+        boostedStream = newStream()
     }
 
-    override fun accept(samples: FloatArray, sampleRate: Int): String? {
+    override fun accept(samples: FloatArray, sampleRate: Int): String? =
+        decode(rawStream, samples, sampleRate)
+
+    override fun accept(raw: FloatArray, boosted: FloatArray, sampleRate: Int): String? {
+        decode(rawStream, raw, sampleRate)?.let { return it }
+        return decode(boostedStream, boosted, sampleRate)
+    }
+
+    override fun reset() {
+        runCatching {
+            rawStream.release()
+            boostedStream.release()
+            rawStream = newStream()
+            boostedStream = newStream()
+        }
+    }
+
+    override fun close() {
+        rawStream.release()
+        boostedStream.release()
+        spotter.release()
+    }
+
+    private fun decode(stream: OnlineStream, samples: FloatArray, sampleRate: Int): String? {
         if (stream.ptr == 0L) return null
         stream.acceptWaveform(samples, sampleRate)
         while (spotter.isReady(stream)) {
@@ -52,22 +79,17 @@ class SherpaKwsEngine(context: Context) : WakeWordEngine {
         }
         val keyword = spotter.getResult(stream).keyword
         if (keyword.isNotEmpty()) {
-            spotter.reset(stream)
+            spotter.reset(rawStream)
+            spotter.reset(boostedStream)
             return keyword
         }
         return null
     }
 
-    override fun reset() {
-        runCatching {
-            stream.release()
-            stream = spotter.createStream()
-        }
-    }
-
-    override fun close() {
-        stream.release()
-        spotter.release()
+    private fun newStream(): OnlineStream {
+        val stream = spotter.createStream()
+        check(stream.ptr != 0L) { "Failed to create keyword stream" }
+        return stream
     }
 
     private companion object {

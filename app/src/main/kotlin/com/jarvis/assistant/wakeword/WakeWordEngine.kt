@@ -15,6 +15,13 @@ interface WakeWordEngine : AutoCloseable {
      */
     fun accept(samples: FloatArray, sampleRate: Int): String?
 
+    /**
+     * Optional second view of the same chunk (for example a gained copy).
+     * Default is to use [boosted] only.
+     */
+    fun accept(raw: FloatArray, boosted: FloatArray, sampleRate: Int): String? =
+        accept(boosted, sampleRate)
+
     /** Drop in-flight audio so TTS bleed cannot poison the next listen. */
     fun reset() {}
 }

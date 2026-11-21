@@ -3,6 +3,7 @@ package com.jarvis.assistant.agent
 import android.os.SystemClock
 import com.jarvis.assistant.ai.AiException
 import com.jarvis.assistant.ai.AiProvider
+import com.jarvis.assistant.ai.CommsPhrases
 import com.jarvis.assistant.ai.ConversationMemory
 import com.jarvis.assistant.ai.LocalAction
 import com.jarvis.assistant.ai.LocalCommands
@@ -25,6 +26,7 @@ class TurnRunner @Inject constructor(
     private val tts: TtsSpeaker,
     private val status: JarvisStatus,
     private val devices: DeviceActor,
+    private val confirm: ConfirmGate,
 ) {
     private val local = LocalCommands()
 
@@ -64,16 +66,36 @@ class TurnRunner @Inject constructor(
         status.setLastHeard(transcript)
         status.log("Heard: $transcript")
 
+        confirm.current()?.let { pending ->
+            val spoken = normalizeConfirm(transcript)
+            when {
+                CommsPhrases.isAffirm(spoken) -> {
+                    confirm.clear()
+                    status.log("Action confirmed")
+                    return devices.executeConfirmed(pending)
+                }
+                CommsPhrases.isDeny(spoken) -> {
+                    confirm.clear()
+                    status.log("Action declined")
+                    tts.speakAndWait("Cancelled.")
+                    return TurnResult.ContinueListening
+                }
+                else -> confirm.clear()
+            }
+        }
+
         when (val action = local.interpret(transcript)) {
             LocalAction.Unheard -> {
                 tts.speakAndWait("I didn't catch that.")
                 return TurnResult.ContinueListening
             }
             LocalAction.StopListening -> {
+                confirm.clear()
                 tts.speakAndWait("Going quiet.")
                 return TurnResult.StopListening
             }
             LocalAction.Cancel -> {
+                confirm.clear()
                 status.log("Cancelled")
                 tts.speakAndWait("Okay.")
                 return TurnResult.ContinueListening
@@ -117,5 +139,16 @@ class TurnRunner @Inject constructor(
         }
         status.log("AI error: ${error.message}")
         tts.speakAndWait(spoken)
+    }
+
+    private fun normalizeConfirm(transcript: String): String {
+        var t = transcript.lowercase().trim().trimEnd('.', '!', '?')
+        for (prefix in listOf("hey jarvis", "hi jarvis", "jarvis")) {
+            if (t.startsWith(prefix)) {
+                t = t.removePrefix(prefix).trim().trimStart(',', '-').trim()
+                break
+            }
+        }
+        return t
     }
 }

@@ -232,8 +232,10 @@ class ListeningService : Service() {
                     activeCommand != null -> activeCommand.accept(chunk, rms)
                     now >= ignoreWakeUntil -> {
                         val keyword = try {
-                            wakeGain.apply(chunk, chunk.size, rms, noiseFloor)
-                            engine.accept(chunk, SAMPLE_RATE)
+                            val raw = chunk.copyOf()
+                            val gain = wakeGain.apply(chunk, chunk.size, rms, noiseFloor)
+                            if (gain > 1.02f) engine.accept(raw, chunk, SAMPLE_RATE)
+                            else engine.accept(raw, SAMPLE_RATE)
                         } catch (e: Throwable) {
                             status.log("Wake engine error: ${e.javaClass.simpleName}")
                             engine.reset()
@@ -291,11 +293,9 @@ class ListeningService : Service() {
         status.recordDetection()
         status.setState(AssistantState.WAKE_WORD_DETECTED)
         status.log("Wake word detected: $keyword")
-        tts.speakAndWait(getString(R.string.spoken_ack))
-        delay(ACK_TAIL_MS)
-
         var buffer: CommandBuffer? = firstBuffer
         var followUp = false
+        var prompted = false
         while (buffer != null) {
             if (!followUp) {
                 status.setState(AssistantState.RECORDING)
@@ -305,6 +305,18 @@ class ListeningService : Service() {
             val timeout = if (followUp) FOLLOWUP_TIMEOUT_MS else COMMAND_TIMEOUT_MS
             val samples = buffer.awaitAudio(timeout)
             val heard = buffer.heardSpeech()
+            if (!heard && !followUp && !prompted) {
+                prompted = true
+                tts.speakAndWait(getString(R.string.spoken_ack))
+                delay(ACK_TAIL_MS)
+                delay(MIC_SETTLE_MS)
+                status.setState(AssistantState.RECORDING)
+                status.log("Listening for command")
+                val next = CommandBuffer(noiseFloor, giveUpChunks = FOLLOWUP_GIVE_UP_CHUNKS)
+                commandBuffer = next
+                buffer = next
+                continue
+            }
             commandBuffer = null
             if (followUp && !heard) {
                 status.setState(AssistantState.LISTENING)
@@ -334,7 +346,7 @@ class ListeningService : Service() {
             delay(MIC_SETTLE_MS)
             status.setState(AssistantState.LISTENING)
             status.log("Listening for follow-up")
-            val next = CommandBuffer(noiseFloor)
+            val next = CommandBuffer(noiseFloor, giveUpChunks = FOLLOWUP_GIVE_UP_CHUNKS)
             commandBuffer = next
             buffer = next
             followUp = true
@@ -390,6 +402,8 @@ class ListeningService : Service() {
         private const val MIC_RELEASE_MS = 250L
         private const val COMMAND_TIMEOUT_MS = 16_000L
         private const val FOLLOWUP_TIMEOUT_MS = 16_000L
+        /** 4 s of no words on follow-up before returning to the wake-word loop. */
+        private const val FOLLOWUP_GIVE_UP_CHUNKS = 40
         private const val TURN_TIMEOUT_MS = 60_000L
         private const val HEARTBEAT_MS = 30_000L
         private const val SILENT_RESTART_CHUNKS = 30 // 3 s of pure zeros
