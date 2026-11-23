@@ -18,6 +18,12 @@ sealed interface PendingConfirm {
     data class Call(val name: String, val number: String) : PendingConfirm {
         override val spoken: String = "I'll call $name. Say yes to place the call, or cancel."
     }
+
+    /** A paused on-screen task that continues only after a spoken yes. */
+    class Resume(
+        override val spoken: String,
+        val block: suspend () -> TurnResult,
+    ) : PendingConfirm
 }
 
 /** Holds one sensitive action until the user confirms it by voice. */
@@ -46,6 +52,6 @@ class ConfirmGate @Inject constructor() {
     }
 
     private companion object {
-        const val TTL_MS = 45_000L
+        const val TTL_MS = 90_000L
     }
 }

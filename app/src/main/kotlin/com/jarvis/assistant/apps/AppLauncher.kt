@@ -22,6 +22,12 @@ class AppLauncher @Inject constructor(
     @ApplicationContext private val context: Context,
     private val hub: AccessibilityHub,
 ) {
+    fun resolve(query: String): InstalledApp? {
+        val q = AppNameMatcher.normalize(query)
+        if (q.isEmpty()) return null
+        return AppNameMatcher.find(q, launchable())
+    }
+
     suspend fun launch(query: String): LaunchOutcome {
         val q = AppNameMatcher.normalize(query)
         if (q.isEmpty()) return LaunchOutcome.NotFound

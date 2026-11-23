@@ -75,6 +75,37 @@ class OpenAiProvider @Inject constructor(
             .ifBlank { "I have nothing to add." }
     }
 
+    override suspend fun completeJson(system: String, user: String): String {
+        return try {
+            completeJsonWith(PLANNER_MODEL, system, user)
+        } catch (e: AiException.Http) {
+            if (e.code == 400 || e.code == 404) completeJsonWith(CHAT_MODEL, system, user) else throw e
+        }
+    }
+
+    private suspend fun completeJsonWith(model: String, system: String, user: String): String {
+        val key = requireKey()
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", system))
+            .put(JSONObject().put("role", "user").put("content", user))
+        val payload = JSONObject()
+            .put("model", model)
+            .put("temperature", 0.1)
+            .put("max_tokens", 220)
+            .put("response_format", JSONObject().put("type", "json_object"))
+            .put("messages", messages)
+        val json = execute(
+            url = "$BASE/chat/completions",
+            key = key,
+            body = payload.toString().toRequestBody(JSON),
+        )
+        return json.getJSONArray("choices")
+            .getJSONObject(0)
+            .getJSONObject("message")
+            .optString("content")
+            .trim()
+    }
+
     override suspend fun warmUp() {
         withContext(Dispatchers.IO) {
             runCatching {
@@ -115,14 +146,19 @@ class OpenAiProvider @Inject constructor(
         const val TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
         const val TRANSCRIBE_FALLBACK = "whisper-1"
         const val CHAT_MODEL = "gpt-4o-mini"
+
+        /** Multi-step screen planning needs a stronger model than quick chat answers. */
+        const val PLANNER_MODEL = "gpt-4.1"
         val JSON = "application/json; charset=utf-8".toMediaType()
         const val SYSTEM_PROMPT =
             "You are Jarvis, a concise personal assistant on the user's Android phone. " +
                 "Reply in the same language the user used (English, Filipino, or mixed). " +
                 "The reply will be spoken aloud: no markdown, no bullet asterisks, no emoji. " +
                 "Keep answers under forty words unless asked for detail. " +
-                "You can open installed apps by name. Device actions (volume, flashlight, Wi-Fi, " +
-                "Bluetooth, brightness, tap, messages, calls) are handled on-device, not by you. " +
+                "Volume, flashlight, brightness, Wi-Fi, Bluetooth, closing apps, dismissing ads, texts and calls are handled on the phone, not by you. " +
+                "If the user wants something DONE inside an app (message someone on Messenger, post or like on " +
+                "Facebook, search for a person, change an app setting, scroll a feed), reply with exactly one line: " +
+                "TASK: <the goal restated in plain English>. Never use TASK for plain questions. " +
                 "You cannot unlock a PIN, pattern, or password."
     }
 }

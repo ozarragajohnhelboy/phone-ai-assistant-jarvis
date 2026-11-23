@@ -8,14 +8,16 @@ import kotlin.math.max
  * road hum) must not keep the recorder open: only changing energy counts as
  * speech or a filler like "uhm".
  *
- * Chunks are 100 ms from the listening loop.
+ * Chunks are 100 ms from the listening loop. After speech, hangover is ~5 s so a
+ * short pause while thinking is not treated as the end of the command. Trailing
+ * silence is trimmed before upload.
  */
 class SilenceTracker(
     noiseFloor: Float = 0f,
     private val minSpeechChunks: Int = 3,
-    private val hangoverChunks: Int = 8,
+    private val hangoverChunks: Int = 50,
     private val giveUpChunks: Int = 20,
-    private val maxChunks: Int = 150,
+    private val maxChunks: Int = 300,
 ) {
     private val speechRms = max(MIN_SPEECH_RMS, noiseFloor * SPEECH_FACTOR)
     private val fillerRms = max(MIN_FILLER_RMS, noiseFloor * FILLER_FACTOR)

@@ -115,8 +115,14 @@ internal object CommsPhrases {
         "oo",
         "oo sige",
         "sige send",
+        "meron",
+        "mayroon",
+        "meron pa",
+        "mayroon pa",
+        "may iba pa",
+        "yes please",
     )
-    private val AFFIRM_PREFIX = listOf("yes ", "okay ", "ok ", "sige ", "oo ")
-    private val DENY = setOf("no", "nope", "don't", "dont", "stop", "huwag", "wag")
-    private val DENY_PREFIX = listOf("no ", "don't ", "do not ", "huwag ", "wag ")
+    private val AFFIRM_PREFIX = listOf("yes ", "okay ", "ok ", "sige ", "oo ", "meron ", "mayroon ")
+    private val DENY = setOf("no", "nope", "don't", "dont", "stop", "huwag", "wag", "wala", "wala na", "hindi na")
+    private val DENY_PREFIX = listOf("no ", "don't ", "do not ", "huwag ", "wag ", "wala ")
 }

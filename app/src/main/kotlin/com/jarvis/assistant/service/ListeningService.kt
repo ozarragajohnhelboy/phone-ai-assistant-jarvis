@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.R
+import com.jarvis.assistant.agent.TurnMode
 import com.jarvis.assistant.agent.TurnResult
 import com.jarvis.assistant.agent.TurnRunner
 import com.jarvis.assistant.audio.CommandBuffer
@@ -57,6 +59,7 @@ class ListeningService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var commandBuffer: CommandBuffer? = null
     @Volatile private var sessionBusy = false
+    @Volatile private var inSession = false
     @Volatile private var ignoreWakeUntil = 0L
     @Volatile private var noiseFloor = NoiseFloor.INITIAL
 
@@ -111,6 +114,7 @@ class ListeningService : Service() {
 
         commandBuffer = null
         sessionBusy = false
+        inSession = false
         ignoreWakeUntil = 0L
         acquireWakeLock()
         status.setState(AssistantState.LISTENING)
@@ -227,9 +231,12 @@ class ListeningService : Service() {
                 val chunk = if (read == floats.size) floats else floats.copyOf(read)
                 val now = System.currentTimeMillis()
                 val activeCommand = commandBuffer
-                if (activeCommand == null) noiseFloor = NoiseFloor.next(noiseFloor, rms)
+                if (activeCommand == null || !activeCommand.heardSpeech()) {
+                    noiseFloor = NoiseFloor.next(noiseFloor, rms)
+                }
                 when {
                     activeCommand != null -> activeCommand.accept(chunk, rms)
+                    inSession -> Unit
                     now >= ignoreWakeUntil -> {
                         val keyword = try {
                             val raw = chunk.copyOf()
@@ -252,6 +259,7 @@ class ListeningService : Service() {
                             ignoreWakeUntil = now + COOLDOWN_MS
                             val buffer = CommandBuffer(noiseFloor)
                             commandBuffer = buffer
+                            inSession = true
                             scope.launch { turns.prewarm() }
                             scope.launch { runTurnSafely(keyword, buffer) }
                         }
@@ -284,6 +292,7 @@ class ListeningService : Service() {
         } finally {
             commandBuffer = null
             sessionBusy = false
+            inSession = false
             ignoreWakeUntil = System.currentTimeMillis() + COOLDOWN_MS
             if (listenJob?.isActive == true) status.setState(AssistantState.LISTENING)
         }
@@ -293,39 +302,43 @@ class ListeningService : Service() {
         status.recordDetection()
         status.setState(AssistantState.WAKE_WORD_DETECTED)
         status.log("Wake word detected: $keyword")
-        var buffer: CommandBuffer? = firstBuffer
-        var followUp = false
+        var buffer = firstBuffer
+        var mode = TurnMode.Command
         var prompted = false
-        while (buffer != null) {
-            if (!followUp) {
-                status.setState(AssistantState.RECORDING)
-                status.log("Recording command (noise floor ${"%.3f".format(noiseFloor)})")
-            }
+        var asked = false
+        var lastActivity = SystemClock.elapsedRealtime()
+        status.setState(AssistantState.RECORDING)
+        status.log("Recording command (noise floor ${"%.3f".format(noiseFloor)})")
+        while (true) {
             buffer.arm()
-            val timeout = if (followUp) FOLLOWUP_TIMEOUT_MS else COMMAND_TIMEOUT_MS
-            val samples = buffer.awaitAudio(timeout)
+            val samples = buffer.awaitAudio(COMMAND_TIMEOUT_MS)
             val heard = buffer.heardSpeech()
-            if (!heard && !followUp && !prompted) {
+            if (!heard && mode == TurnMode.Command && !prompted) {
                 prompted = true
                 tts.speakAndWait(getString(R.string.spoken_ack))
                 delay(ACK_TAIL_MS)
                 delay(MIC_SETTLE_MS)
                 status.setState(AssistantState.RECORDING)
                 status.log("Listening for command")
-                val next = CommandBuffer(noiseFloor, giveUpChunks = FOLLOWUP_GIVE_UP_CHUNKS)
-                commandBuffer = next
-                buffer = next
+                buffer = openBuffer(PROMPTED_GIVE_UP_CHUNKS)
                 continue
             }
-            commandBuffer = null
-            if (followUp && !heard) {
-                status.setState(AssistantState.LISTENING)
-                status.log("Back to wake-word listening")
-                return
+            if (!heard && mode != TurnMode.Command) {
+                // Quiet in an open session is normal; keep waiting without a wake word.
+                if (SystemClock.elapsedRealtime() - lastActivity > SESSION_IDLE_LIMIT_MS) {
+                    commandBuffer = null
+                    status.setState(AssistantState.LISTENING)
+                    status.log("Session idle for 30 minutes; back to wake-word listening")
+                    return
+                }
+                buffer = openBuffer(SESSION_GIVE_UP_CHUNKS)
+                continue
             }
+            lastActivity = SystemClock.elapsedRealtime()
+            commandBuffer = null
             sessionBusy = true
             val result = try {
-                withTimeoutOrNull(TURN_TIMEOUT_MS) { turns.run(samples, SAMPLE_RATE, heard) }
+                withTimeoutOrNull(TURN_TIMEOUT_MS) { turns.run(samples, SAMPLE_RATE, heard, mode) }
                     ?: run {
                         status.log("Turn timed out")
                         TurnResult.ContinueListening
@@ -338,19 +351,38 @@ class ListeningService : Service() {
                 stopListening()
                 return
             }
-            if (!heard) {
+            if (result is TurnResult.EndSession || (result is TurnResult.NotUnderstood && mode == TurnMode.Command)) {
                 status.setState(AssistantState.LISTENING)
                 status.log("Back to wake-word listening")
                 return
             }
+
+            if (result is TurnResult.ContinueListening) {
+                mode = when {
+                    turns.awaitingConfirm() -> TurnMode.Open
+                    !asked -> {
+                        asked = true
+                        TurnMode.AnswerMore
+                    }
+                    else -> TurnMode.Open
+                }
+                if (mode == TurnMode.AnswerMore) {
+                    status.setState(AssistantState.RESPONDING)
+                    tts.speakAndWait(getString(R.string.spoken_anything_else))
+                    delay(ACK_TAIL_MS)
+                }
+            }
             delay(MIC_SETTLE_MS)
-            status.setState(AssistantState.LISTENING)
-            status.log("Listening for follow-up")
-            val next = CommandBuffer(noiseFloor, giveUpChunks = FOLLOWUP_GIVE_UP_CHUNKS)
-            commandBuffer = next
-            buffer = next
-            followUp = true
+            status.setState(AssistantState.RECORDING)
+            status.log(if (mode == TurnMode.AnswerMore) "Waiting for a reply" else "Session open")
+            buffer = openBuffer(SESSION_GIVE_UP_CHUNKS)
         }
+    }
+
+    private fun openBuffer(giveUpChunks: Int): CommandBuffer {
+        val next = CommandBuffer(noiseFloor, giveUpChunks = giveUpChunks)
+        commandBuffer = next
+        return next
     }
 
     private fun stopListening() {
@@ -400,11 +432,16 @@ class ListeningService : Service() {
         private const val ACK_TAIL_MS = 120L
         private const val MIC_SETTLE_MS = 350L
         private const val MIC_RELEASE_MS = 250L
-        private const val COMMAND_TIMEOUT_MS = 16_000L
-        private const val FOLLOWUP_TIMEOUT_MS = 16_000L
-        /** 4 s of no words on follow-up before returning to the wake-word loop. */
-        private const val FOLLOWUP_GIVE_UP_CHUNKS = 40
-        private const val TURN_TIMEOUT_MS = 60_000L
+        private const val COMMAND_TIMEOUT_MS = 45_000L
+        /** After "Yes?" the user gets six seconds to start speaking. */
+        private const val PROMPTED_GIVE_UP_CHUNKS = 60
+
+        /** Open sessions never time out; this just bounds one idle capture window. */
+        private const val SESSION_GIVE_UP_CHUNKS = 150
+
+        /** Safety net so a forgotten open session does not transcribe room chatter all day. */
+        private const val SESSION_IDLE_LIMIT_MS = 30 * 60_000L
+        private const val TURN_TIMEOUT_MS = 150_000L
         private const val HEARTBEAT_MS = 30_000L
         private const val SILENT_RESTART_CHUNKS = 30 // 3 s of pure zeros
 

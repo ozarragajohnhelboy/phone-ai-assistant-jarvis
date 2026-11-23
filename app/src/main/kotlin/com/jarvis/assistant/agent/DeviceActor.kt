@@ -5,6 +5,8 @@ import com.jarvis.assistant.access.JarvisAccessibilityService
 import com.jarvis.assistant.access.KeyguardGate
 import com.jarvis.assistant.access.KeyguardPrepare
 import com.jarvis.assistant.ai.LocalAction
+import com.jarvis.assistant.access.OverlayDismisser
+import com.jarvis.assistant.apps.AppCloser
 import com.jarvis.assistant.apps.AppLauncher
 import com.jarvis.assistant.apps.LaunchOutcome
 import com.jarvis.assistant.comms.ContactDirectory
@@ -17,6 +19,7 @@ import com.jarvis.assistant.core.JarvisStatus
 import com.jarvis.assistant.device.BrightnessControl
 import com.jarvis.assistant.device.RadioControl
 import com.jarvis.assistant.device.TorchControl
+import com.jarvis.assistant.device.PlaybackControl
 import com.jarvis.assistant.device.VolumeControl
 import com.jarvis.assistant.voice.TtsSpeaker
 import javax.inject.Inject
@@ -31,6 +34,9 @@ class DeviceActor @Inject constructor(
     private val tts: TtsSpeaker,
     private val status: JarvisStatus,
     private val volume: VolumeControl,
+    private val playback: PlaybackControl,
+    private val closer: AppCloser,
+    private val overlays: OverlayDismisser,
     private val torch: TorchControl,
     private val brightness: BrightnessControl,
     private val radios: RadioControl,
@@ -39,6 +45,7 @@ class DeviceActor @Inject constructor(
     private val caller: PhoneCaller,
     private val whatsApp: WhatsAppSender,
     private val confirm: ConfirmGate,
+    private val uiAgent: UiAgent,
 ) {
     suspend fun run(action: LocalAction): TurnResult? {
         return when (action) {
@@ -51,7 +58,11 @@ class DeviceActor @Inject constructor(
             LocalAction.GoHome -> global("home") { hub.service?.goHome() == true }
             LocalAction.GoBack -> global("back") { hub.service?.goBack() == true }
             is LocalAction.OpenApp -> openApp(action.name)
-            is LocalAction.SetVolume -> speakOk(volume.apply(action.move))
+            is LocalAction.CloseApp -> gatedSpeak { closer.close(action.name) }
+            LocalAction.DismissAd -> gatedSpeak { overlays.dismiss() }
+            LocalAction.PausePlayback -> speakOk(playback.pause())
+            is LocalAction.SetVolume -> speakOk(volume.apply(action.move, action.percent, action.ring))
+            is LocalAction.UiTask -> uiAgent.run(action.goal)
             is LocalAction.SetTorch -> speakOk(torch.apply(action.on))
             is LocalAction.SetBrightness -> speakOk(brightness.apply(action.move))
             is LocalAction.SetWifi ->
@@ -80,6 +91,7 @@ class DeviceActor @Inject constructor(
             is PendingConfirm.Sms -> sms.send(pending.number, pending.body)
             is PendingConfirm.WhatsApp -> whatsApp.send(pending.number, pending.body)
             is PendingConfirm.Call -> caller.call(pending.number)
+            is PendingConfirm.Resume -> return pending.block()
         }
         status.log("Confirmed action done")
         tts.speakAndWait(spoken)
@@ -281,6 +293,23 @@ class DeviceActor @Inject constructor(
         status.log(if (ok) "Gesture $label" else "Gesture $label failed")
         tts.speakAndWait(if (ok) "Okay." else "That didn't work.")
         return TurnResult.ContinueListening
+    }
+
+    private suspend fun gatedSpeak(block: suspend () -> String): TurnResult {
+        status.setState(AssistantState.EXECUTING)
+        when (keyguard.prepareForControl()) {
+            KeyguardPrepare.NeedsUserUnlock -> return locked()
+            KeyguardPrepare.NeedsAccessibility -> {
+                tts.speakAndWait("Enable Jarvis in Accessibility settings first.")
+                return TurnResult.ContinueListening
+            }
+            KeyguardPrepare.SwipeFailed -> {
+                tts.speakAndWait("I couldn't swipe the lock screen.")
+                return TurnResult.ContinueListening
+            }
+            KeyguardPrepare.Ready -> Unit
+        }
+        return speakOk(block())
     }
 
     private suspend fun speakOk(spoken: String): TurnResult {

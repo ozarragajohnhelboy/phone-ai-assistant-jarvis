@@ -45,6 +45,8 @@ object AppNameMatcher {
     private val ALIASES = mapOf(
         "chrome" to "com.android.chrome",
         "youtube" to "com.google.android.youtube",
+        "youtube music" to "com.google.android.apps.youtube.music",
+        "yt music" to "com.google.android.apps.youtube.music",
         "gmail" to "com.google.android.gm",
         "maps" to "com.google.android.apps.maps",
         "photos" to "com.google.android.apps.photos",

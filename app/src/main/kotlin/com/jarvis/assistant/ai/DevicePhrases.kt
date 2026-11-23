@@ -4,7 +4,7 @@ package com.jarvis.assistant.ai
 internal object DevicePhrases {
     fun parse(t: String): LocalAction? {
         if (t.length > 72) return null
-        parseVolume(t)?.let { return it }
+        VolumePhrases.parse(t)?.let { return it }
         parseTorch(t)?.let { return it }
         parseWifi(t)?.let { return it }
         parseBluetooth(t)?.let { return it }
@@ -13,18 +13,6 @@ internal object DevicePhrases {
         parseScroll(t)?.let { return it }
         parseTap(t)?.let { return it }
         return null
-    }
-
-    private fun parseVolume(t: String): LocalAction.SetVolume? {
-        val move = when {
-            t in VOLUME_MUTE || t.startsWith("mute") -> VolumeMove.Mute
-            t in VOLUME_UNMUTE || t.startsWith("unmute") -> VolumeMove.Unmute
-            t in VOLUME_MAX -> VolumeMove.Max
-            t in VOLUME_UP || t.startsWith("volume up") || t.startsWith("turn it up") -> VolumeMove.Up
-            t in VOLUME_DOWN || t.startsWith("volume down") || t.startsWith("turn it down") -> VolumeMove.Down
-            else -> null
-        } ?: return null
-        return LocalAction.SetVolume(move)
     }
 
     private fun parseTorch(t: String): LocalAction.SetTorch? {
@@ -128,29 +116,6 @@ internal object DevicePhrases {
         "patayin ang flashlight",
         "patay flashlight",
     )
-    private val VOLUME_UP = setOf(
-        "volume up",
-        "turn up the volume",
-        "louder",
-        "increase volume",
-        "lakasan",
-        "lakasan mo",
-        "lakasan ang volume",
-        "taasan ang volume",
-    )
-    private val VOLUME_DOWN = setOf(
-        "volume down",
-        "turn down the volume",
-        "quieter",
-        "decrease volume",
-        "hinaan",
-        "hinaan mo",
-        "hinaan ang volume",
-        "baba ang volume",
-    )
-    private val VOLUME_MUTE = setOf("mute", "mute volume", "silence", "i-mute", "imute")
-    private val VOLUME_UNMUTE = setOf("unmute", "unmute volume")
-    private val VOLUME_MAX = setOf("max volume", "volume max", "full volume")
     private val WIFI_STATUS = setOf("wifi status", "wi-fi status", "is wifi on", "is wi-fi on")
     private val READ_SCREEN = setOf(
         "what's on the screen",

@@ -15,9 +15,12 @@ class LocalCommands(
         if (isPinAttempt(t)) return LocalAction.PinRefused
         if (isCancel(t)) return LocalAction.Cancel
         if (isStop(t)) return LocalAction.StopListening
+        if (EndPhrases.isEnd(t)) return LocalAction.EndSession
         if (isUnlock(t)) return LocalAction.Unlock
         if (isHome(t)) return LocalAction.GoHome
         if (isBack(t)) return LocalAction.GoBack
+        ClosePhrases.parse(t)?.let { return it }
+        UiTaskPhrases.parse(t)?.let { return it }
         DevicePhrases.parse(t)?.let { return it }
         CommsPhrases.parse(t)?.let { return it }
         extractOpen(t)?.let { return LocalAction.OpenApp(it) }
@@ -85,6 +88,7 @@ class LocalCommands(
             var rest = t.substring(at + prefix.length).trim()
             rest = rest.removePrefix("the ").removePrefix("ang ").removePrefix("mo ang ").trim()
             rest = rest.split(" for me", " nga", " please", " paki").first().trim()
+            if (UiTaskPhrases.CONNECTORS.any { it in " $rest " }) return null
             if (rest.isNotBlank() && rest.length in 2..40) return rest
         }
         return null

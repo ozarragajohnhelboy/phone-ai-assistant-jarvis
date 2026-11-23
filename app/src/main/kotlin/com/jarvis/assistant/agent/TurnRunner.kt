@@ -14,11 +14,6 @@ import com.jarvis.assistant.voice.TtsSpeaker
 import javax.inject.Inject
 import javax.inject.Singleton
 
-sealed interface TurnResult {
-    data object ContinueListening : TurnResult
-    data object StopListening : TurnResult
-}
-
 @Singleton
 class TurnRunner @Inject constructor(
     private val ai: AiProvider,
@@ -30,11 +25,18 @@ class TurnRunner @Inject constructor(
 ) {
     private val local = LocalCommands()
 
-    suspend fun run(samples: FloatArray, sampleRate: Int, heardSpeech: Boolean): TurnResult {
+    /** True while a message, call, or screen step waits for the user's yes. */
+    fun awaitingConfirm(): Boolean = confirm.current() != null
+
+    suspend fun run(
+        samples: FloatArray,
+        sampleRate: Int,
+        heardSpeech: Boolean,
+        mode: TurnMode = TurnMode.Command,
+    ): TurnResult {
         if (!heardSpeech || samples.size < sampleRate / 4) {
             status.log("No speech after wake")
-            tts.speakAndWait("I didn't catch that.")
-            return TurnResult.ContinueListening
+            return notUnderstood(mode)
         }
         status.setState(AssistantState.PROCESSING)
         status.log("Transcribing command")
@@ -50,24 +52,21 @@ class TurnRunner @Inject constructor(
             tts.speakAndWait("Something went wrong.")
             return TurnResult.ContinueListening
         }
-        if (transcript.isBlank()) {
-            tts.speakAndWait("I didn't catch that.")
-            return TurnResult.ContinueListening
-        }
+        if (transcript.isBlank() || looksLikePromptEcho(transcript)) return notUnderstood(mode)
         status.log("Transcribed in ${SystemClock.elapsedRealtime() - transcribeStarted} ms")
-        return handleTranscript(transcript)
+        return handleTranscript(transcript, mode)
     }
 
     /** Opens the network connection while the user is still speaking. Sends no audio. */
     suspend fun prewarm() = ai.warmUp()
 
     /** Entry point once speech is already text; also used by the debug command hook. */
-    suspend fun handleTranscript(transcript: String): TurnResult {
+    suspend fun handleTranscript(transcript: String, mode: TurnMode = TurnMode.Command): TurnResult {
         status.setLastHeard(transcript)
         status.log("Heard: $transcript")
+        val spoken = normalizeConfirm(transcript)
 
         confirm.current()?.let { pending ->
-            val spoken = normalizeConfirm(transcript)
             when {
                 CommsPhrases.isAffirm(spoken) -> {
                     confirm.clear()
@@ -84,15 +83,26 @@ class TurnRunner @Inject constructor(
             }
         }
 
-        when (val action = local.interpret(transcript)) {
-            LocalAction.Unheard -> {
-                tts.speakAndWait("I didn't catch that.")
-                return TurnResult.ContinueListening
-            }
+        val action = local.interpret(transcript)
+        if (mode == TurnMode.AnswerMore && action != LocalAction.EndSession &&
+            CommsPhrases.isAffirm(spoken)
+        ) {
+            tts.speakAndWait("Just call my name if you want something.")
+            return TurnResult.ContinueListening
+        }
+
+        when (action) {
+            LocalAction.Unheard -> return notUnderstood(mode)
             LocalAction.StopListening -> {
                 confirm.clear()
                 tts.speakAndWait("Going quiet.")
                 return TurnResult.StopListening
+            }
+            LocalAction.EndSession -> {
+                confirm.clear()
+                status.log("Session ended by user")
+                tts.speakAndWait("Okay. Say Hey Jarvis when you need me.")
+                return TurnResult.EndSession
             }
             LocalAction.Cancel -> {
                 confirm.clear()
@@ -107,9 +117,7 @@ class TurnRunner @Inject constructor(
                 return TurnResult.ContinueListening
             }
             null -> Unit
-            else -> {
-                devices.run(action)?.let { return it }
-            }
+            else -> devices.run(action)?.let { return it }
         }
 
         val replyStarted = SystemClock.elapsedRealtime()
@@ -123,11 +131,32 @@ class TurnRunner @Inject constructor(
             tts.speakAndWait("Something went wrong.")
             return TurnResult.ContinueListening
         }
+        status.log("Reply ready (${SystemClock.elapsedRealtime() - replyStarted} ms)")
+        taskGoal(answer)?.let { goal ->
+            status.log("Model asked for a screen task")
+            return devices.run(LocalAction.UiTask(goal)) ?: TurnResult.ContinueListening
+        }
         memory.add(transcript, answer)
         status.setState(AssistantState.RESPONDING)
-        status.log("Reply ready (${SystemClock.elapsedRealtime() - replyStarted} ms)")
         tts.speakAndWait(answer)
         return TurnResult.ContinueListening
+    }
+
+    private suspend fun notUnderstood(mode: TurnMode): TurnResult {
+        if (mode == TurnMode.Command) tts.speakAndWait("I didn't catch that.")
+        return TurnResult.NotUnderstood
+    }
+
+    private fun taskGoal(answer: String): String? {
+        val trimmed = answer.trim()
+        if (!trimmed.startsWith(TASK_PREFIX, ignoreCase = true)) return null
+        return trimmed.substring(TASK_PREFIX.length).trim().ifBlank { null }
+    }
+
+    /** The transcriber sometimes parrots its own prompt back on near-silence. */
+    private fun looksLikePromptEcho(transcript: String): Boolean {
+        val t = transcript.lowercase()
+        return "personal assistant command" in t || t.trim('.', ' ').length < 2
     }
 
     private suspend fun speakError(error: AiException) {
@@ -150,5 +179,9 @@ class TurnRunner @Inject constructor(
             }
         }
         return t
+    }
+
+    private companion object {
+        const val TASK_PREFIX = "TASK:"
     }
 }

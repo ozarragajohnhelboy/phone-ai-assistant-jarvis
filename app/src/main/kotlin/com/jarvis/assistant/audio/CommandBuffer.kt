@@ -11,9 +11,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 class CommandBuffer(
     noiseFloor: Float = 0f,
     giveUpChunks: Int = 20,
+    hangoverChunks: Int = 50,
+    maxChunks: Int = 300,
 ) {
     private val chunks = ArrayList<FloatArray>()
-    private val tracker = SilenceTracker(noiseFloor, giveUpChunks = giveUpChunks)
+    private val tracker = SilenceTracker(
+        noiseFloor,
+        giveUpChunks = giveUpChunks,
+        hangoverChunks = hangoverChunks,
+        maxChunks = maxChunks,
+    )
     private val finished = CompletableDeferred<FloatArray>()
     @Volatile var armed = true
         private set
